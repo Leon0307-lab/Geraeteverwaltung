@@ -5,6 +5,7 @@ import { neuerCode, istGueltig, svg } from './barcode.js';
 import { erzeuge, TYPEN, PLAETZE } from './documents.js';
 
 const app = $('#app');
+let einrichtung = null; // läuft, solange der erste Administrator gespeichert wird
 let store, ich = null, einst = { ...STANDARD }, logo = null, formular = false, geplant = false;
 const D = Object.fromEntries(SAMMLUNGEN.map(c => [c, []]));
 
@@ -651,7 +652,10 @@ async function anmeldeSeite() {
     if (!nummerOk(nr)) return toast('Mitarbeiternummer im Format EMP-DE-0000 eingeben.', 'bad');
     if (neu && !$('#nm').value.trim()) return toast('Bitte den Namen eingeben.', 'bad');
     laeuft = true;
-    try { if (neu) await store.einrichten(nr, $('#nm').value.trim(), pin); else await store.anmelden(nr, pin); }
+    try {
+      if (neu) { einrichtung = store.einrichten(nr, $('#nm').value.trim(), pin); await einrichtung; }
+      else await store.anmelden(nr, pin);
+    }
     catch (e) { console.error(e); toast(fehlerText(e), 'bad'); pad.leeren(); }
     laeuft = false;
   });
@@ -660,9 +664,12 @@ async function anmeldeSeite() {
 async function angemeldet(uid) {
   $$('.overlay').forEach(o => o.remove());
   if (!uid) { ich = null; SAMMLUNGEN.forEach(c => (D[c] = [])); location.hash = ''; return anmeldeSeite(); }
-  // Bei der Ersteinrichtung wird der Mitarbeiterdatensatz erst kurz nach der Anmeldung geschrieben
-  let m = null;
-  for (let i = 0; i < 10 && !m; i++) { m = await store.mitarbeiter(uid); if (!m) await new Promise(r => setTimeout(r, 400)); }
+  // Erst weiterlesen, wenn der Server die Ersteinrichtung bestätigt hat (sonst: "Keine Berechtigung")
+  if (einrichtung) {
+    try { await einrichtung; } catch { einrichtung = null; return store.abmelden(); }
+    einrichtung = null;
+  }
+  const m = await store.mitarbeiter(uid);
   if (!m || !m.aktiv) { toast('Dieses Konto ist nicht freigeschaltet.', 'bad'); return store.abmelden(); }
   ich = null;
   await store.abonniere(datenNeu);
