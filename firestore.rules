@@ -1,0 +1,65 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function angemeldet() { return request.auth != null; }
+    function ich() { return get(/databases/$(database)/documents/mitarbeiter/$(request.auth.uid)).data; }
+    function ma() { return angemeldet() && exists(/databases/$(database)/documents/mitarbeiter/$(request.auth.uid)) && ich().aktiv == true; }
+    function admin() { return ma() && ich().rolle == 'admin'; }
+    // PIN wurde in den letzten 10 Minuten eingegeben
+    function frisch() { return request.time.toMillis() / 1000 - request.auth.token.auth_time < 600; }
+
+    match /config/setup {
+      allow get: if true;
+      allow create: if angemeldet()
+        && request.resource.data.uid == request.auth.uid
+        && getAfter(/databases/$(database)/documents/mitarbeiter/$(request.auth.uid)).data.rolle == 'admin';
+    }
+    match /config/einstellungen {
+      allow read: if ma();
+      allow write: if admin();
+    }
+    match /mitarbeiter/{uid} {
+      allow get: if angemeldet() && (request.auth.uid == uid || ma());
+      allow list: if ma();
+      allow create: if admin()
+        || (angemeldet() && request.auth.uid == uid
+            && !exists(/databases/$(database)/documents/config/setup)
+            && existsAfter(/databases/$(database)/documents/config/setup)
+            && getAfter(/databases/$(database)/documents/config/setup).data.uid == uid);
+      allow update: if admin();
+    }
+    match /geraete/{id} {
+      allow read: if ma();
+      allow create: if ma() && frisch() && request.resource.data.anlage.uid == request.auth.uid;
+      allow update: if ma() && request.resource.data.anlage == resource.data.anlage;
+      allow delete: if admin();
+    }
+    match /protokolle/{id} {
+      allow read: if ma();
+      allow create: if ma() && frisch() && request.resource.data.signatur.uid == request.auth.uid;
+      allow delete: if admin();
+    }
+    match /dokumente/{id} {
+      allow read: if ma();
+      allow create: if ma();
+      allow delete: if admin();
+    }
+    match /nummern/{code} {
+      allow read, create: if ma();
+    }
+    match /zaehler/{key} {
+      allow read: if ma();
+      allow create: if ma();
+      allow update: if ma() && request.resource.data.n == resource.data.n + 1;
+    }
+    match /fotos/{id} {
+      allow read: if ma();
+      allow create: if ma() && request.resource.data.data.size() < 500000;
+      allow delete: if ma();
+    }
+    match /raeume/{id} { allow read, write: if ma(); }
+    match /personen/{id} { allow read, write: if ma(); }
+    match /prueflisten/{id} { allow read, write: if ma(); }
+    match /reparaturen/{id} { allow read, write: if ma(); }
+  }
+}
